@@ -2,6 +2,8 @@
 
 _Generated 2026-12-14T19:57:17+00:00 by `tools/evaluate_forecast.py`._
 
+_Note: the headline figures quoted in the README, the site and the viva notes (77.9% label agreement, 88.1% hour-ranking) come from the main evaluation run of 2026-10-15; this weekly automatic re-check is recomputed each run and can differ from them by about 0.1 point._
+
 ## Holdout split (time-based, last 20% of distinct days)
 
 - Train rows: **17980** (2026-08-16 .. 2026-10-03)

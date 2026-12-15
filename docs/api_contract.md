@@ -1,4 +1,4 @@
-# API Contract v2 — FROZEN 2026-08-16
+# API Contract v2 — FROZEN 2026-08-16 (examples refreshed for the final 13-road system, December 2026)
 
 This contract is frozen so the API and frontend can be built in parallel.
 **Do not change a field name or type without updating this file first.**
@@ -25,15 +25,15 @@ Base URL: `http://localhost:5000` (dev)
 
   The old thresholds (`0.35/0.60/0.80`) were inherited from the synthetic data
   generator, whose values ranged up to 0.92. **Real TomTom data for Gurugram
-  peaks at 0.435**, so under the old scale 98.5% of all 1344 measured cells
+  peaks at 0.435**, so under the old scale 98.5% of all 1,344 measured cells (the 8-corridor grid of the time)
   labelled `Free` and `Heavy`/`Severe` were unreachable — the worst cell in the
   city (MG Road, Friday 19:00, a 7-minute trip taking 12) would have displayed
   as `Free`.
 
   The new boundaries are anchored on round travel-time multipliers rather than
   percentiles of one week's data, so they stay meaningful as more data arrives.
-  Observed distribution across the bootstrap set: Free 52.5%, Moderate 25.4%,
-  Heavy 18.2%, Severe 3.9%.
+  Distribution across the current 13-corridor, 2,184-cell bootstrap grid: Free 52.2%,
+  Moderate 27.7%, Heavy 16.7%, Severe 3.4%.
 
   **Both the API and the frontend must use these exact numbers.** The frontend
   derives per-hour labels client-side from the `profile` array, so any drift
@@ -67,11 +67,15 @@ occurrence of that (corridor, day-of-week, hour) in IST:
 replay of the latest row in `gurugram_observed.csv` and not a live sensor
 reading of this exact moment.
 
-The **43.0% label / 57.2% ranking** figures in `GET /health`'s `accuracy`
-block are a separate **bootstrap-vs-observed diagnostic** (historical typical
-vs what was measured) — see `docs/accuracy_report.md`. They do **not** score
-the residual forecast the map now displays. Thresholds are **not** shifted and
-**no** bias correction is applied. Instead:
+The `accuracy` block in `GET /health` (and the bundle's top-level `accuracy`
+key) reports the **forecast holdout**: **77.9% label agreement / 88.1%
+hour-ranking concordance** on 2,218 later rows (4–15 Oct 2026); model MAE
+0.0461 vs baseline MAE 0.1007. The weekly automatic re-check in
+`docs/forecast_eval.md` can differ from these by about 0.1 point. The separate
+**bootstrap-vs-observed diagnostic** (about 43% labels / 57% ranking, see
+`docs/accuracy_report.md`) scores TomTom's typical-hour lookup, not the forecast
+the map displays. Thresholds are **not** shifted and **no** bias correction is
+applied. Instead:
 - `GET /health` (and the bundle's top-level `accuracy` key) serve
   `ACCURACY_SUMMARY`: `label_agreement_pct`, `hour_ranking_concordance_pct`,
   `sample_size`, `as_of`, `note` — so this strength/weakness split is
@@ -178,11 +182,14 @@ fields are still populated for reference in every response regardless of
 
 ### `GET /health`
 ```json
-{ "status": "ok", "model_version": "gbt-2026-08-16", "provenance": "bootstrap",
-  "corridors": 8, "trained_rows": 1344,
-  "accuracy": { "label_agreement_pct": 43.0, "hour_ranking_concordance_pct": 57.2,
-                "sample_size": 15234, "as_of": "2026-09-18",
-                "note": "Measured against 15,234 real TomTom live observations: bootstrap vs observed, not a GBT score... (see docs/accuracy_report.md)" } }
+{ "status": "ok", "model_version": "forecast-gbt-2026-11-16", "provenance": "observed",
+  "corridors": 13, "trained_rows": 20198,
+  "accuracy": { "label_agreement_pct": 77.9, "hour_ranking_concordance_pct": 88.1,
+                "sample_size": 2218, "as_of": "2026-10-15",
+                "note": "Forecast holdout (time-based split): residual GBT vs later live observations on 2,218 test rows (2026-10-04 .. 2026-10-15). Skill 0.5417 (model MAE 0.0461, baseline MAE 0.1007)... Source: docs/forecast_eval.md." },
+  "forecast": { "enabled": true, "skill_score": 0.5425,
+                "holdout": { "model_mae": 0.0461, "baseline_mae": 0.1007,
+                             "skill_score": 0.5425, "trained_at": "2026-11-16T10:37:21" } } }
 ```
 
 ### `GET /corridors`
@@ -194,6 +201,14 @@ Static list. Frontend uses this to build its map/selector — it must NOT hardco
     "length_km": 21.9 }
 ]}
 ```
+
+### Trip-planner endpoints on Vercel vs locally
+
+The Flask app serves `/places`, `/place` and `/route` unprefixed (local dev). On the
+deployed Vercel site, the same three are Node serverless functions in `api/`
+(`api/places.mjs`, `api/place.mjs`, `api/route.mjs`) and are called as
+`/api/places`, `/api/place` and `/api/route`; the grid/advice data on Vercel comes from the
+static bundle (see "Static bundle" at the end of this file), not from Flask.
 
 ### `GET /places?q=<text>`
 
@@ -270,10 +285,11 @@ provider/configuration failures return 429, 502, or 503.
 ### `GET /predict?corridor=<id>&day=<0-6>&hour=<0-23>`
 Single cell.
 ```json
-{ "corridor_id": 0, "day": 1, "hour": 8,
-  "congestion_index": 0.185, "label": "Free",
-  "delay_minutes": 3.7, "typical_minutes": 19.8, "free_flow_minutes": 16.1,
-  "provenance": "bootstrap", "confidence": 0.9, "model_version": "gbt-2026-08-16" }
+{ "corridor_id": 1, "day": 4, "hour": 19,
+  "congestion_index": 0.137, "label": "Moderate",
+  "delay_minutes": 1.1, "typical_minutes": 7.9, "free_flow_minutes": 6.8,
+  "origin": "residual_adjusted", "provenance": "observed", "confidence": 0.85,
+  "model_version": "forecast-gbt-2026-11-16" }
 ```
 
 ### `GET /advice?corridor=<id>&day=<0-6>`
@@ -289,7 +305,10 @@ Single cell.
   "best_hour_delay_minutes": 0.0, "peak_delay_minutes": 5.2, "peak_delay_pct": 76.5,
   "whole_day_saving_minutes": 5.2, "whole_day_saving_pct": 43.3,
   "summary": "Leave before 7 AM or after 9 PM. Worst is 6 PM (+5 min, 76% longer than free-flow). Timing it right saves ~5 min (43% shorter trip) versus the worst hour.",
-  "provenance": "bootstrap", "confidence": 0.9 }
+  "profile_origins": ["residual_adjusted", "..."],   // 24 entries, per hour
+  "profile_confidence": [0.59, "..."], "profile_delay_minutes": [0.0, "..."],
+  "day_period": { "...": "see Day/night split" }, "night_period": { "...": "..." },
+  "provenance": "observed", "confidence": 0.59 }
 ```
 Windows are contiguous hour runs. `end_hour` is inclusive and may wrap past
 midnight (`start_hour > end_hour` means the window wraps). `best_hour_delay_minutes`,
@@ -298,7 +317,7 @@ midnight (`start_hour > end_hour` means the window wraps). `best_hour_delay_minu
 
 ### `GET /advice/all?day=<0-6>`
 **Added 2026-08-16** after the frontend build showed the map + sidebar for a
-chosen day otherwise needs 8 parallel `/advice` calls. Additive — `/advice`
+chosen day otherwise needs 13 parallel `/advice` calls (one per corridor). Additive — `/advice`
 is unchanged.
 
 Returns the same object as `/advice` for every corridor in one response:
@@ -307,9 +326,9 @@ Returns the same object as `/advice` for every corridor in one response:
   "corridors": [ { "corridor_id": 0, "profile": [...], "best_windows": [...],
                    "worst_windows": [...], "best_hour": 2, "peak_hour": 18,
                    "summary": "...", "confidence": 0.9 } ],
-  "provenance": "bootstrap", "model_version": "gbt-2026-08-16" }
+  "provenance": "observed", "model_version": "forecast-gbt-2026-11-16" }
 ```
-Cheap to serve — the 8×7×24 grid is already precomputed in memory.
+Cheap to serve — the 13×7×24 grid is already precomputed in memory.
 
 ### `GET /best-time?corridor=<id>&day=<0-6>&earliest=<0-23>&latest=<0-23>`
 Best departure inside the user's own constraint.
@@ -323,7 +342,8 @@ Best departure inside the user's own constraint.
   "whole_day_saving_minutes": 5.2, "whole_day_saving_pct": 20.1,
   "alternatives": [ {"hour": 11, "congestion_index": 0.19, "delay_minutes": 4.0} ],
   "summary": "Of 8 AM-12 PM, leave at 12 PM. Saves ~5 min (20%) vs leaving at 10 AM.",
-  "provenance": "bootstrap", "confidence": 0.9 }
+  "origin": "residual_adjusted", "period": "custom",
+  "provenance": "observed", "confidence": 0.73 }
 ```
 If `latest < earliest` the window wraps past midnight.
 
@@ -344,22 +364,25 @@ a bigger saving is available outside it."
 ### `GET /now`
 Live verdict for all corridors, using current IST time.
 ```json
-{ "now_ist": "2026-08-16T21:45:00+05:30", "day": 6, "hour": 21,
-  "corridors": [ { "id": 0, "name": "NH-48 ...", "congestion_index": 0.02,
-                   "label": "Free", "delay_minutes": 0.4, "trend": "falling",
-                   "verdict": "go_now",
-                   "text": "Typically clear now. Good time to travel." } ],
-  "summary": { "avg_congestion": 0.03, "worst_corridor": "Sohna Road",
-               "clear_count": 7 },
-  "provenance": "bootstrap" }
+{ "now_ist": "2026-12-15T09:32:08+05:30", "day": 1, "hour": 9,
+  "corridors": [ { "id": 1, "name": "MG Road", "congestion_index": 0.275,
+                   "label": "Heavy", "delay_minutes": 2.6, "origin": "residual_adjusted",
+                   "trend": "rising", "verdict": "avoid",
+                   "explanation": "Typical baseline 0.23 for this corridor/day/hour; adjusted higher by 0.04 for conditions; 4 nearby incident(s).",
+                   "text": "Forecast: heavy at this hour — consider avoiding. Typical baseline 0.23 ..." } ],
+  "summary": { "avg_congestion": 0.226, "worst_corridor": "Mehrauli-Gurgaon Road",
+               "clear_count": 1 },
+  "forecast": { "enabled": true, "skill_score": 0.5425 },
+  "provenance": "observed" }
 ```
 `trend` ∈ `"rising" | "falling" | "flat"` (compare next hour vs current).
 `verdict` ∈ `"go_now" | "wait" | "avoid"`.
 
-`text` wording changed 2026-08-17 to lead with "Typically …" (see "Label
-honesty" above) — the served value is a typical value for this hour, not a
-live sensor reading, so the copy must not claim it as an unqualified
-present-tense fact. When the served cell's `confidence < 0.5`, `text` also
+`text` wording: first changed 2026-08-17 to lead with "Typically …", and in the
+final system it leads with "Forecast: …" followed by the `explanation` (typical
+baseline plus the adjustment for conditions). Either way the served value is a
+forecast for this hour, not a live sensor reading, so the copy must not claim it
+as an unqualified present-tense fact. When the served cell's `confidence < 0.5`, `text` also
 appends `" Limited data for this hour — treat as a rough guide."`.
 
 ## Errors
@@ -373,7 +396,26 @@ Validate: corridor id in range, day 0–6, hour 0–23. Never 500 on bad input.
    `backend/app.py` is deleted. If no model is loaded, endpoints return
    HTTP 503 `{"error": "no model trained yet"}` — they must never silently
    serve made-up values while implying a model produced them.
-2. **Precompute.** Build the full 8×7×24 grid once at startup, serve from
+2. **Precompute.** Build the full 13×7×24 grid once at startup, serve from
    memory. Do not call `model.predict()` per request.
 3. **Road class encoding** comes from `corridors.ROAD_CLASS_ENC` on both the
    training and serving side. Never hardcode it.
+
+## Static bundle — `frontend/data/bundle.json`
+
+The public site (Vercel / GitHub Pages) reads this file instead of calling the
+Flask API. `tools/build_static_bundle.py` imports `backend/app.py` and dumps
+the same precomputed grid, so the bundle and the API cannot disagree. Top-level keys:
+
+| key | meaning |
+|---|---|
+| `generated_at`, `model_version` | build timestamp (UTC) and model id, e.g. `forecast-gbt-2026-11-16` |
+| `provenance` | `"observed"` (the shipped forecast is trained on live TomTom observations) |
+| `trained_rows` | rows the shipped model was fitted on (20,198) |
+| `measured_cells`, `inferred_cells`, `residual_adjusted_cells` | cell counts by `origin`; currently 0 / 0 / 2,184 (every cell is a residual forecast) |
+| `forecast` | `{enabled, skill_score, holdout{model_mae, baseline_mae, skill_score, trained_at}}` — the holdout gate |
+| `accuracy` | `ACCURACY_SUMMARY`: 77.9% label agreement, 88.1% hour-ranking, n=2,218, `as_of`, `note` |
+| `corridors` | the 13 roads: `id, name, sub, road_class, start, end, length_km, free_flow_minutes` |
+| `grid` | `congestion_index`, `confidence`, `origin`, each indexed `[corridor_index][day][hour]` (13 × 7 × 24) |
+| `advice` | 91 objects (13 corridors × 7 days), same shape as `/advice` |
+| `conventions` | label thresholds, minutes formula, day convention (0 = Monday), grid axes |

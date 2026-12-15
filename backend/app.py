@@ -129,6 +129,7 @@ ACCURACY_SUMMARY = {
         "Skill 0.5417 (model MAE 0.0461, baseline MAE 0.1007). "
         "Label agreement 77.9%; hour-ranking concordance 88.1%. "
         "Production estimator refit on all 20,198 usable rows after validation. "
+        "These come from the main evaluation run; the weekly automatic re-check in docs/forecast_eval.md can differ by about 0.1 point. "
         "Source: docs/forecast_eval.md."
     ),
 }

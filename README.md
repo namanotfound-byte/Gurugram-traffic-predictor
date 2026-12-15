@@ -122,7 +122,7 @@ congestion_index = 1 − (free-flow travel time / expected travel time)
 `0.0` = free flowing, `1.0` = standstill. Collected via the **TomTom Routing API**: a request with
 a future `departAt` and `computeTravelTimeFor=all` returns TomTom's own historical traffic model
 for that road at that time of week, even though this project's API key is not entitled to the
-Flow Segment Data API (see "How the data is collected" below for why that mattered).
+Flow Segment Data API (see [How it works](#how-it-works) below — §1 "The measured grid" and §2 "Live collection on top of it" — for why that mattered).
 
 | label | `congestion_index` | means |
 |---|---|---|
@@ -218,6 +218,7 @@ a function of weather, calendar, incidents, corridor, and leak-safe lags from ob
 The trained artifact is `models/forecast_residual_gbt.joblib`. As of the **2026-10-15** training
 run (`tools/evaluate_forecast.py`): holdout **skill = 0.5417** (baseline MAE 0.1007 vs model MAE
 0.0461) on 2,218 later rows (4–15 Oct); label agreement 77.9%; hour-ranking concordance 88.1%.
+These figures come from the main evaluation run (2026-10-15); the weekly automatic re-check in `docs/forecast_eval.md` is recomputed each Monday and can differ by about 0.1 point.
 MLP holdout skill was −1.07 and is not shipped. After that evaluation, the production estimator
 was refit on all **20,198** usable rows (from 24,490 raw live rows, 16 Aug – 15 Oct).
 
@@ -266,7 +267,7 @@ examples). Dwarka Expressway remains a poor fold at **R² = −12.4** even after
 under-construction, real-estate-corridor traffic that doesn't resemble any other corridor in the
 set, not a bug to be fixed by more averaging.
 
-**Forecast holdout eval.** `docs/forecast_eval.md` is regenerated weekly by `.github/workflows/evaluate_forecast.yml` (Mondays ~03:30 UTC, after retrain); trigger manually from Actions → *Evaluate Forecast Model* → *Run workflow*.
+**Forecast holdout eval.** `docs/forecast_eval.md` is regenerated weekly by `.github/workflows/evaluate_forecast.yml` (Mondays ~03:30 UTC, after retrain); trigger manually from Actions → *Evaluate Forecast Model* → *Run workflow*. The quoted forecast figures (**77.9%** label agreement, **88.1%** ranking) come from the main evaluation run; the weekly automatic re-check in that file can differ by about 0.1 point.
 
 ---
 

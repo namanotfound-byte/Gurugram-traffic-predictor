@@ -162,6 +162,8 @@ def format_report(results: dict) -> str:
         "",
         f"_Generated {results['generated_at']} by `tools/evaluate_forecast.py`._",
         "",
+        "_Note: the headline figures quoted in the README, the site and the viva notes (77.9% label agreement, 88.1% hour-ranking) come from the main evaluation run of 2026-10-15; this weekly automatic re-check is recomputed each run and can differ from them by about 0.1 point._",
+        "",
         "## Holdout split (time-based, last 20% of distinct days)",
         "",
         f"- Train rows: **{results['n_train']}** ({results['train_day_span'][0]} .. {results['train_day_span'][1]})",

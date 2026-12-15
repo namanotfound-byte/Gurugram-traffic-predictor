@@ -14,10 +14,10 @@ viva and it does not exist anywhere else in the repo.
 directly from the files in this repo while writing it (either read out of
 source/data files, or recomputed with a short script against the live
 model and CSVs) — not copied from an earlier draft or from memory. Where a
-number in `README.md` or `docs/api_contract.md` disagreed with what the
-code and data actually show, that is called out explicitly rather than
-silently "corrected" — those files describe an earlier state of the
-project (8 corridors, not the current 13) and have not been updated since.
+number in an earlier draft of `README.md` or `docs/api_contract.md` disagreed
+with what the code and data showed at the time, that was called out explicitly
+rather than silently "corrected". Both files have since been brought up to date
+with the current 13-road system (final submission, December 2026).
 If you are asked "how do you know your numbers are real," the honest
 answer is: *recompute them from source every time, don't trust a cached
 document* — which is exactly what this file's own history is about.
@@ -27,20 +27,49 @@ whenever you add/modify something.
 
 ---
 
+## Final figures at a glance (as submitted, December 2026)
+
+This box is the quick, current summary. The rest of the file is the full
+build story, and several sections describe **earlier iterations** (the
+August–September 2026 grid model and the bootstrap-lookup evaluation); those
+sections are labelled "earlier iteration" and their older numbers are kept
+only as history. If an older number elsewhere in this file disagrees with the
+box below, the box is correct.
+
+| Item | Final value |
+|---|---|
+| Roads covered | **13** Gurugram roads (corridors) |
+| Congestion number | `1 − empty/expected` (free-flow time ÷ expected travel time), 0 = free, 1 = standstill |
+| Prediction | `clip(baseline + residual, 0, 1)` |
+| Data source | TomTom **Routing** API (this key cannot use Flow Segment) |
+| Baseline | TomTom's typical-hour congestion for that road, weekday and hour (2,184 cells = 13 × 7 × 24) |
+| Model | Gradient boosting of the *residual* (how far a day deviates from the typical hour) |
+| Data collected | 24,490 live rows over 61 days (16 Aug – 15 Oct 2026); **20,198 rows** used to train the shipped model |
+| Holdout | 2,218 later rows (4–15 Oct 2026) never seen in validation training |
+| Error | model **0.0461** vs baseline **0.1007** (skill 0.5417 in the main run) |
+| Accuracy to quote | labels **77.9%**, hour-ranking **88.1%** |
+| Stack | Python, Flask, pandas, scikit-learn, MapLibre, Vercel |
+
+The weekly automatic re-check in `docs/forecast_eval.md` is recomputed each
+Monday and can differ from 77.9% / 88.1% by about 0.1 point.
+
+---
+
 ## 1. The one-sentence pitch
 
 > Predict how congested a road in Gurugram will be, for any day of the
-> week and hour of the day, using a machine learning model trained on
-> real traffic data pulled from TomTom's API — serve *measured* values
-> wherever they exist and only fall back to the model where they don't —
-> then layer weather, calendar and live-incident signals on top to try to
-> explain the day-to-day deviation from that baseline, and show all of it
-> on a live web dashboard.
+> week and hour of the day: take TomTom's typical-hour congestion for that
+> road as a baseline, use a gradient-boosting model trained on real
+> observed traffic to predict how far the day will deviate from it
+> (weather, calendar, live incidents and recent history as inputs), and
+> show all of it on a live web dashboard that tells you when to leave.
 
-The second half of that sentence (weather/incidents/deviation) is newer
-than the first half and is currently **gated off** — see §8. Both halves
-are worth understanding, and the gating itself is a design decision worth
-defending, not a gap to hide.
+The first-generation version of this project served TomTom's measured
+typical values directly and only used a model to fill gaps; the
+weather/incident "deviation" model was added later and was gated off until
+enough data existed (§8). **In the final system that second model is the one
+the site serves** — see the box above. §7, §10.1 and §12.3 document the
+earlier iterations and are labelled as such.
 
 ---
 
@@ -363,8 +392,9 @@ precipitation sum. The stated reasoning: roads stay slick/slow *after*
 rain stops, so this is hypothesized to be a stronger predictor of
 congestion than the instantaneous reading. This is exactly the kind of
 claim you test against feature importances once the residual model
-actually trains (§8) — right now it's a documented hypothesis, not yet a
-verified result, and it's honest to say so in a viva.
+actually trains (§8). It has now trained: in the shipped model's feature
+importances `rain_last_3h` is ≈0.000 (see §14 item 2), so on this data
+the hypothesis is **not supported** — it's honest to say so in a viva.
 
 **Calendar features**: `holidays.India(subdiv="HR")` (Haryana) for
 `is_holiday` / `holiday_name` / `days_to_nearest_holiday`, plus two
@@ -427,6 +457,11 @@ tier.
 
 ## 7. `model/traffic_model.py` — the grid model: feature engineering, training, prediction
 
+> **Earlier iteration.** §7 documents the first-generation grid model, trained on
+> the 2,184-cell bootstrap grid in August 2026. Its figures below (2,038 rows,
+> R² = 0.786, MAE 0.0285, the corridor-imbalance CV numbers) are kept as
+> history. The shipped model is the residual model in §8, trained on 20,198 rows.
+
 ### 7.1 Feature engineering — `engineer_features()`
 
 ```python
@@ -457,7 +492,8 @@ df["is_peak_evening"] = ((df["hour"] >= 17) & (df["hour"] <= 20)).astype(int)
 Reads the CSV, drops rows missing required fields, clips any
 out-of-[0,1] `congestion_idx` defensively, and — the important one —
 excludes every row flagged `route_stable=False` (§4.1): 146 of 2,184 rows,
-concentrated on 5 corridors. Training on 2,038 rows.
+concentrated on 5 corridors. Training on 2,038 rows (earlier grid-model
+iteration; the shipped residual model uses 20,198 rows, §8).
 
 ### 7.3 Training — `train_model()`, and the corridor-imbalance story
 
@@ -480,7 +516,8 @@ quality:**
 a row for "MG Road, Monday, 8 AM" and "MG Road, Monday, 9 AM" are nearly
 identical, so if one lands in train and the other in test, the model
 isn't really being tested on anything new. Reported *for contrast*, not
-trusted. Current measured value: **R² = 0.786, MAE = 0.0285** (2,038 rows).
+trusted. Measured value for this earlier grid model: **R² = 0.786, MAE = 0.0285**
+(2,038 rows; not the shipped model's score — that is skill 0.5417, §8.2).
 
 **GroupKFold leave-one-corridor-out** — the honest number. Every fold
 trains on 12 corridors and tests on the 13th, with that corridor's
@@ -570,7 +607,12 @@ layer (`backend/app.py`), so they exist in exactly one place.
 
 ---
 
-## 8. `model/forecast_model.py` — the residual model, and why it refuses to train right now
+## 8. `model/forecast_model.py` — the residual model (the shipped model), and the gate it must pass
+
+> **Status update.** When this section was first written (September 2026) the
+> gate in §8.3 had not yet been cleared and the model refused to train. It has
+> since been cleared, the model trained, and it is now what the site serves.
+> The refusal logic is still active and is described below as a design choice.
 
 This is the intellectual core of the newer half of the project: **can
 weather, calendar and incident conditions predict how traffic will
@@ -640,13 +682,19 @@ produce a flattering but meaningless number:
    throughout instead.
 
 After the holdout metrics are frozen, the production estimator is cloned and
-refit on **all 14,895 usable rows**. The artifact keeps separate evaluation
+refit on **all 20,198 usable rows**. The artifact keeps separate evaluation
 snapshots that have seen only the earlier training period, so
 `tools/evaluate_forecast.py` can reproduce the leakage-free score without
 evaluating the all-data production fit on rows it has already seen. The latest
-holdout (1,660 rows from 2026-09-14 through 2026-09-20) reports model MAE
-**0.0433** versus baseline MAE **0.1029**, skill **0.5789**, label agreement
-**80.4%**, and hour-ranking concordance **91.8%**.
+holdout (2,218 rows from 2026-10-04 through 2026-10-15) reports model MAE
+**0.0461** versus baseline MAE **0.1007**, skill **0.5417**, label agreement
+**77.9%**, and hour-ranking concordance **88.1%**. The weekly automatic
+re-check in `docs/forecast_eval.md` is recomputed each Monday and can differ
+from these by about 0.1 point (on 14 Dec 2026 it reported 78.0% and 88.2%).
+
+*Earlier iteration, kept as history:* a September 2026 holdout of 1,660 rows
+(14–20 Sep) gave 0.0433 vs 0.1029, skill 0.5789, labels 80.4%, ranking 91.8%.
+It was superseded when more data and a later holdout window arrived.
 
 ### 8.3 Honest gating — when the forecast model is allowed to train
 
@@ -672,11 +720,15 @@ in the file's own docstring as a feature, not a bug: *"A model trained on
 300 dry rows cannot predict rain, and shipping one anyway would be
 dishonest."*
 
-**Current status (2026-09-23)**: all readiness gates pass. The training table
-contains 14,895 usable rows across 36 days and 13 corridors, including 2,249
-rainy rows and 12,459 incident-affected rows. The production artifact exists
-at `models/forecast_residual_gbt.joblib`; the thresholds above remain active
-and would still refuse a future retrain if its input data fell below them.
+**Status at final submission (December 2026)**: all readiness gates pass.
+The training table contains 20,198 usable rows (from 24,490 raw live rows)
+across 61 days and 13 corridors. The production artifact exists at
+`models/forecast_residual_gbt.joblib`; the thresholds above remain active and
+would still refuse a future retrain if its input data fell below them.
+(*Earlier iteration:* the 2026-09-23 snapshot had 14,895 usable rows across
+36 days, including 2,249 rainy and 12,459 incident-affected rows.)
+
+---
 
 ### 8.4 Feature imputation for incidents specifically
 
@@ -740,7 +792,7 @@ writing this: that's no longer true. `README.md` now opens *"the whole
 pipeline runs on real, measured data, not synthetic samples"* (fixed in
 `22e9e78`, "Rewrite README to match the working system, not the
 synthetic-era draft") and its own "Accuracy" section quotes the same
-58.3%/89.4% figures as §12.3 below. The lesson still stands even though
+58.3%/89.4% figures from the earlier bootstrap-lookup evaluation (§12.3 below; superseded by the 77.9%/88.1% forecast-holdout figures). The lesson still stands even though
 the specific example doesn't anymore: this file gets re-derived from the
 actual code and data every time it's touched — and the proof is that its
 own claims about *other* files can go stale too, and did, which is exactly
@@ -913,7 +965,7 @@ it's equally true. Minutes and percent are now both served side by side
 `peak_delay_minutes`/`peak_delay_pct`) — neither replaces the other.
 
 **The same commit also tightened label-honesty wording**, and this ties
-directly back to §12.3's 58.3% label-agreement figure: `/now` and
+directly back to §12.3's earlier-iteration 58.3% label-agreement figure: `/now` and
 `/advice` text now say *"Typically \<label\>…"* instead of stating a
 typical-hour value as an unqualified present-tense fact, and any summary
 built from a cell with `confidence < 0.5` gets an inline `" (Limited data
@@ -942,6 +994,12 @@ The module docstring states the two non-negotiables this file implements:
    never hardcoded/reconstructed ad hoc, the direct fix for §9.3.
 
 ### 10.1 The most important design decision in this file: serve measured values, not model predictions
+
+> **Earlier iteration — superseded.** This was the first-generation design. In the
+> final system every cell is a residual forecast, `clip(baseline + residual, 0, 1)`
+> (origin `residual_adjusted`), and the observed CSV is used only for training, lags
+> and evaluation (README §5). The reasoning below is kept because the
+> "never replay a number you can't defend" principle still shapes the design.
 
 Stated in `load_measured_grid()`'s own docstring: *"Every cell your API
 can be asked about should be served from an actual measurement when one
@@ -1350,8 +1408,8 @@ seconds) from what the live API reports for the same cell — found and
 fixed empirically by comparing bundle output against a running backend.
 
 Current bundle stats (verified directly from the committed file for this
-document): **13 corridors, 91 advice objects (13×7), 2,184 measured
-cells, 0 inferred cells**, ~98 KB. The claim in an earlier draft that this
+document): **13 corridors, 91 advice objects (13×7), 2,184 cells, all of
+origin `residual_adjusted` (0 measured-only, 0 inferred) in the final build**, ~98 KB. The claim in an earlier draft that this
 bundle was "verified against the live API across all 2,184 cells and 91
 advice objects with zero mismatches" is architecturally guaranteed here
 (by the import-not-reimplement design), not a one-time manual check that
@@ -1372,6 +1430,11 @@ fetch can never silently produce a geojson that disagrees with the frozen
 corridor data in `corridors.py`.
 
 ### 12.3 `tools/evaluate_accuracy.py` — checking the site's own numbers against reality
+
+> **Earlier iteration.** The figures in this subsection (58.3% labels, 89.4% ranking,
+> n=115, Aug 2026) score the *bootstrap lookup alone* on the first observed rows. They are
+> kept as history and are **not** the numbers to quote. The final, quotable figures
+> are the forecast-holdout ones: **labels 77.9%, ranking 88.1%** (n=2,218 later rows).
 
 Every section above discusses *how* the numbers are produced. This script
 asks the different, more uncomfortable question: **now that the site is
@@ -1465,9 +1528,9 @@ current figure), coverage and confidence both improve without any code
 change.
 
 `backend/app.py` now surfaces the two headline figures itself, via an
-`ACCURACY_SUMMARY` constant (`label_agreement_pct: 58.3`,
-`hour_ranking_concordance_pct: 89.4`) sourced verbatim from the committed
-report and exposed through `/health` — so a user of the live site (or
+`ACCURACY_SUMMARY` constant (at that time `label_agreement_pct: 58.3`,
+`hour_ranking_concordance_pct: 89.4`; it now holds the forecast-holdout figures
+77.9 / 88.1) sourced verbatim from the committed report and exposed through `/health` — so a user of the live site (or
 static bundle) can see the same honest self-assessment discussed here,
 not just this document.
 
@@ -1493,7 +1556,7 @@ check.
 | `backend/requirements.txt` | API-side: adds Flask, flask-cors, gunicorn, pytest |
 | `requirements-collect.txt` | Just `requests` (+ `holidays` for calendar features) — deliberately minimal, since `collect_live.py` runs every CI round and shouldn't reinstall pandas/scikit-learn just to make an HTTP call |
 | `backend/test_api.py` | pytest suite: label thresholds, health/corridors, confidence honesty, measured-vs-inferred grid behaviour, route-instability confidence, `/predict`/`/advice`/`/advice/all`/`/best-time`/`/now`, day/night saving fields (§9.8/§10.10), midnight-wrap window detection, and the no-model 503 path. **79 tests across 14 test classes** (verified directly with `pytest --collect-only`, not carried over from an earlier draft — it was 57 tests/12 classes before `7d32d12`). |
-| `docs/api_contract.md` | The frozen API specification — **stale in one respect** (§9.4: it still describes 8 corridors / 1,344 cells / the older label distribution, frozen the day before the 13-corridor expansion). The field names, types, and label thresholds it documents are still accurate; the illustrative numbers are not. |
+| `docs/api_contract.md` | The API specification, frozen 2026-08-16 and refreshed for the final system: 13 roads, residual-forecast `origin`/`provenance` fields, current `/health` accuracy block, the Vercel `/api/*` trip endpoints, and the `bundle.json` structure. Field names, types and label thresholds were never changed by the refresh. |
 | `.github/workflows/collect.yml` | Runs `collect_live.py --loop --max-rounds 4 --max-minutes 50` roughly hourly (§4.2/§9.7), commits new rows with a fetch-rebase-retry loop. |
 | `.github/workflows/retrain.yml` | Weekly (Monday 03:00 UTC): retrains `model/traffic_model.py`, rebuilds the static bundle, commits both. |
 | `.github/workflows/refresh_bundle.yml` | Daily (04:10 UTC), separate from retraining: rebuilds just the static bundle, so newly-collected observed rows show up in the public grid well before the next weekly retrain. |
@@ -1519,13 +1582,13 @@ Examiners reward candour here; do not undersell it.
    other corridor's, and `road_class` alone can't capture that. A
    corridor-specific or embedding-based feature would help; it isn't
    built.
-2. **The forecasting/residual model has never trained** (§8.3) — not a
-   failed experiment, a correctly-refused one, but until the observed
-   dataset clears ~1,500 rows across 14+ distinct days with meaningful
-   rain and incident coverage, there is no evidence either way about
-   whether weather/incidents actually improve predictions here. The
-   hypothesis (`rain_last_3h` mattering more than instantaneous
-   precipitation) is untested.
+2. **Weather barely helps the forecast.** The residual model (§8) cleared its
+   training gate and is what the site serves, but in the shipped model's
+   feature importances (`docs/forecast_eval.md`) the drivers are time of day
+   (`hour_sin` 0.547, `hour_cos` 0.118), the previous-hour lag
+   (`lag_prior_idx` 0.160) and incident delay (0.056); every rain feature,
+   including `rain_last_3h`, is ≈0.000. On this data window the hypothesis
+   that trailing rainfall matters is **not supported**.
 3. **Incidents cannot be backfilled** (§4.2/§8.4) — the incident feed only
    ever showed live/current incidents on this key, so historical
    incident-affected rows can only accumulate going forward, permanently
@@ -1536,10 +1599,11 @@ Examiners reward candour here; do not undersell it.
    traffic pattern shifts structurally (new road opens, a corridor's
    construction finishes), the bootstrap baseline won't know until it's
    re-swept.
-5. **`docs/api_contract.md` is stale** in its illustrative numbers (§9.4) —
-   a real example of documentation drifting out of sync with a fast-moving
-   codebase, worth naming directly if asked "is your documentation
-   trustworthy."
+5. **Documentation drifted before it was fixed.** `docs/api_contract.md` and
+   this file had fallen behind the code (8-corridor numbers, §9.4) — a real
+   example of documentation drifting out of sync with a fast-moving
+   codebase. Both were refreshed for the final submission; worth naming
+   directly if asked "is your documentation trustworthy."
 6. **The frontend duplicates label thresholds in JavaScript** (§11.3) by
    necessity (no shared build step with the Python backend) — a real,
    acknowledged maintenance risk.
@@ -1547,27 +1611,14 @@ Examiners reward candour here; do not undersell it.
    leave-one-corridor-out CV, but isn't shipped**, because the deployed
    prediction contract doesn't pass it (§7.3) — a deliberate
    interface-vs-accuracy tradeoff, not an oversight.
-8. **Label agreement against real observed data is only 58.3%** (§12.3,
-   n=115, 3.5% cell coverage) — the site's exact "Free/Moderate/Heavy/
-   Severe" call is right little better than half the time on any single
-   real date, and understates congestion (the more dangerous error
-   direction) more often than it overstates it. The mitigating fact, also
-   measured rather than asserted, is that hour-ranking concordance is
-   89.4% — the site is much more trustworthy for "which hour is better"
-   than for "exactly how bad is this hour," and it says so about itself
-   (`ACCURACY_SUMMARY` in `backend/app.py`). Coverage is still thin and
-   concentrated on two days of the week, so both figures will keep moving
-   as more data accumulates — that is a limitation of the evaluation's
-   current sample, not evidence the site is more or less accurate than
-   measured.
-
-**What's next, with more time/data**: let the observed dataset clear the
-`forecast_model.py` readiness gate and actually train the residual model;
-test the `rain_last_3h` hypothesis against real feature importances; add a
-corridor-specific or geometric feature (e.g. distance from CBD, number of
-signals) so Dwarka Expressway's outlier status is something the model can
-learn rather than something GroupKFold just has to absorb; consider
-re-sweeping the bootstrap grid periodically to catch structural drift.
+8. **Label agreement is 77.9%, not 100%** — on 2,218 held-out later rows the
+   site's exact Free/Moderate/Heavy/Severe label matched what was observed
+   77.9% of the time, and hour-ranking concordance (does it order two hours
+   correctly) is 88.1%. So the site is more trustworthy for "which hour is
+   better" than for "exactly how bad is this hour". The weekly re-check in
+   `docs/forecast_eval.md` can differ by about 0.1 point. (An earlier
+   iteration — the bootstrap lookup alone, §12.3 — scored 58.3% / 89.4% on
+   115 rows; that is history, not the current claim.)
 
 ---
 
@@ -1610,20 +1661,17 @@ pytest backend/test_api.py -v
 
 ## 16. Likely viva questions, and how to answer them
 
-**"Is this really machine learning if you serve measured values instead
-of the model's predictions?"**
-Yes, and the measured-first design is itself the more defensible
-engineering decision, not a way of avoiding ML. The model exists, is
-trained on real data with an honestly-reported (negative) leave-one-
-corridor-out score, and is what fills any gap in the measured grid. Right
-now the grid happens to be 100% measured (2,184/2,184 cells), so the
-model isn't currently load-bearing for any served value — but it becomes
-load-bearing the instant a new corridor/day/hour combination appears that
-neither CSV covers. I verified directly (§10.1) that if the model's
-predictions were served instead of the measurements, 22.4% of cells would
-show a different congestion label — serving the real measurement where
-one exists is strictly more accurate, and pretending otherwise would be
-the dishonest choice, not the more "ML" one.
+**"Is this really machine learning, or just TomTom's numbers?"**
+It is both, and the split is explicit. TomTom's typical-hour congestion for a
+road, weekday and hour is the **baseline**; it is date-blind (§5's
+byte-identical-Fridays test). The machine-learning part is a gradient-boosting
+model that predicts the **residual** — how far a given day deviates from that
+typical hour — from time of day, recent lags, incidents, weather and calendar
+features. The site serves `clip(baseline + residual, 0, 1)`. Evidence it adds
+something real: on 2,218 later rows it never saw, error fell from **0.1007**
+(baseline alone) to **0.0461** — a skill score of 0.54. (An earlier iteration
+served measured values directly and used a model only to fill gaps; §10.1
+explains why that was replaced.)
 
 **"Why is your cross-validation R² negative?"**
 Leave-one-corridor-out CV holds an *entire corridor* out, including its
@@ -1655,17 +1703,13 @@ response specifically so a synthetic-era model, if one were ever loaded
 by accident, could never silently masquerade as real.
 
 **"What happens when it rains?"**
-Honestly: right now, nothing different — the currently-serving grid model
-(`model/traffic_model.py`) has no weather input at all, only time-of-day
-and road class, because it's trained on the bootstrap grid, which is
-provably weather-blind (§5's byte-identical-Fridays test). A second model
-(`model/forecast_model.py`) exists specifically to learn a
-weather/calendar/incident-conditioned deviation on top of that baseline,
-but it has correctly refused to train so far because there isn't enough
-observed data yet (115 rows against a 1,500-row floor, §8.3). That refusal
-is a deliberate, defensible design choice — the alternative was shipping
-a model that claims to predict rain's effect off a handful of rainy
-samples, which would be a confident-sounding but dishonest number.
+Honestly: the model *has* rain inputs (`precipitation_mm`, `rain_last_3h`,
+`is_raining_i`, visibility), but in the shipped model they contribute almost
+nothing — their feature importances are ≈0.000 (`docs/forecast_eval.md`),
+while time of day, the previous-hour lag and incident delay carry the
+prediction. So the data does not support a claim that rain changes the
+forecast much; the baseline itself is weather-blind (§5). I would rather say
+that than claim the weather features matter because they were put in.
 
 **"Why 13 corridors and not, say, 20 or just the original 8?"**
 8 was too few to give every road class (arterial/expressway/highway) a
@@ -1697,24 +1741,18 @@ live-observed data (Old Delhi-Gurgaon Road, a real 2 AM jam during rain,
 §9.8) and can point to it directly, which is a stronger answer than
 restating the average as if it were a guarantee.
 
-**"Your labels are only 58% accurate against real data — is this actually
-useful?"**
-Yes, and I measured that number myself rather than waiting to be caught
-out on it (§12.3, `tools/evaluate_accuracy.py`, n=115 real observations):
-label agreement is 58.3%, and the site's own `/health` endpoint says so
-via `ACCURACY_SUMMARY`, not just this document. But label agreement is the
-wrong single number to judge the product by, because the site's actual
-promise is comparative — "leave now, not at 6 PM" — not "the congestion
-index at 6 PM is exactly 0.31." Measured the same way, hour-ranking
-concordance (does the site correctly say hour A is better or worse than
-hour B, for pairs of hours we actually observed) is **89.4%**, and
-best-hour-hit rate is 76.9%. A model can have its absolute values
-shifted and still rank hours correctly relative to each other, and that's
-what happened here — the bootstrap grid is a day-of-week × hour *average*,
-so it reliably captures the *shape* of a typical day even when it can't
-capture one specific date's deviation from it. I'd rather report both
-numbers honestly, at their real sample size (n=115, 3.5% of the grid, two
-days of the week), than pick whichever one looks better.
+**"Your labels are only about 78% accurate — is this actually useful?"**
+Yes, and I measured that number rather than waiting to be caught out on it
+(`tools/evaluate_forecast.py`, `docs/forecast_eval.md`): on 2,218 held-out
+rows from 4–15 Oct 2026, the exact Free/Moderate/Heavy/Severe label matched the
+observed one **77.9%** of the time, and hour-ranking concordance was
+**88.1%**. Label agreement is the harsher number because one wrong threshold
+step counts as a miss. The site's real promise is comparative — "leave now, not
+at 6 PM" — and ranking is what tests that, which is why ranking is the headline.
+Error against reality fell from 0.1007 (the typical-hour baseline) to 0.0461.
+The weekly automatic re-check can shift these by about 0.1 point. (An earlier
+iteration, the bootstrap lookup alone, scored 58.3% / 89.4% on only 115 rows —
+§12.3 — and is the reason the residual model was built.)
 
 **"What was the single hardest bug to find?"** (good if asked for a
 debugging story)
